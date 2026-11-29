@@ -239,7 +239,12 @@ pub enum AdvancementCondition {
     ThrownItemPickedUpByPlayer(EntityCondition),
     ItemUsedOnBlock(&'static ItemUsedOnBlockCondition),
     Location(&'static LocationCondition),
-    KilledByArrow,
+    KilledByArrow {
+        victims: &'static [EntityCondition],
+        unique_entity_types_min: Option<i32>,
+        unique_entity_types_max: Option<i32>,
+        fired_from_weapon: Option<ItemCondition>,
+    },
     SleptInBed,
     EntityKilledPlayer,
     UsedEnderEye,

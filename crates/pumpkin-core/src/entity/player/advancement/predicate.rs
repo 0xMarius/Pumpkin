@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use pumpkin_data::data_component_impl::EquipmentSlot;
@@ -1457,13 +1458,63 @@ impl RecipePredicate {
     }
 }
 
+/// Strongly-typed condition for `minecraft:killed_by_arrow`.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct KilledByArrowPredicate {
+    pub victims: Vec<EntityPredicate>,
+    pub unique_entity_types: Option<IntBounds>,
+    pub fired_from_weapon: Option<ItemPredicate>,
+}
+
+impl KilledByArrowPredicate {
+    /// Vanilla `KilledByArrowTrigger.TriggerInstance.matches`: every victim predicate needs a
+    /// victim of its own.
+    #[must_use]
+    pub fn matches(&self, victims: &[&str], fired_from_weapon: Option<&str>) -> bool {
+        if let Some(weapon) = &self.fired_from_weapon
+            && !fired_from_weapon.is_some_and(|item| weapon.matches(item, 1, &[]))
+        {
+            return false;
+        }
+        let mut remaining = victims.to_vec();
+        for predicate in &self.victims {
+            let Some(index) = remaining
+                .iter()
+                .position(|victim| predicate.matches(victim, None, None))
+            else {
+                return false;
+            };
+            remaining.swap_remove(index);
+        }
+        let unique_entity_types = victims.iter().collect::<HashSet<_>>().len() as i64;
+        self.unique_entity_types
+            .as_ref()
+            .is_none_or(|unique| unique.matches(unique_entity_types))
+    }
+
+    #[must_use]
+    pub fn from_value(val: &Value) -> Self {
+        Self {
+            victims: val
+                .get("victims")
+                .and_then(Value::as_array)
+                .map(|victims| victims.iter().map(parse_entity_pred).collect())
+                .unwrap_or_default(),
+            unique_entity_types: val
+                .get("unique_entity_types")
+                .and_then(IntBounds::from_value),
+            fired_from_weapon: val.get("fired_from_weapon").map(ItemPredicate::from_value),
+        }
+    }
+}
+
 /// Strongly-typed criterion conditions for all advancement trigger types.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CriterionConditions {
     InventoryChanged(InventoryChangedPredicate),
     Location(LocationPredicate),
     PlayerKilledEntity(EntityPredicate),
-    KilledByArrow,
+    KilledByArrow(KilledByArrowPredicate),
     ChangedDimension(DimensionPredicate),
     SleptInBed,
     ConsumeItem(ItemPredicate),
@@ -1790,7 +1841,16 @@ impl From<pumpkin_data::advancement_data::AdvancementCondition> for CriterionCon
                     patterns: vec![f.to_string()],
                 }),
             }),
-            AC::KilledByArrow => Self::KilledByArrow,
+            AC::KilledByArrow {
+                victims,
+                unique_entity_types_min,
+                unique_entity_types_max,
+                fired_from_weapon,
+            } => Self::KilledByArrow(KilledByArrowPredicate {
+                victims: victims.iter().map(from_entity_condition).collect(),
+                unique_entity_types: int_bounds(unique_entity_types_min, unique_entity_types_max),
+                fired_from_weapon: fired_from_weapon.as_ref().map(from_item_condition),
+            }),
             AC::SleptInBed => Self::SleptInBed,
             AC::EntityKilledPlayer => Self::EntityKilledPlayer,
             AC::UsedEnderEye => Self::UsedEnderEye,
@@ -2139,7 +2199,9 @@ impl CriterionConditions {
             }
             "minecraft:location" => Self::Location(LocationPredicate::from_value(&val)),
             "minecraft:player_killed_entity" => Self::PlayerKilledEntity(parse_entity_pred(&val)),
-            "minecraft:killed_by_arrow" => Self::KilledByArrow,
+            "minecraft:killed_by_arrow" => {
+                Self::KilledByArrow(KilledByArrowPredicate::from_value(&val))
+            }
             "minecraft:changed_dimension" => {
                 Self::ChangedDimension(DimensionPredicate::from_value(&val))
             }
@@ -2699,6 +2761,72 @@ mod tests {
                 None,
             ));
         }
+    }
+
+    fn killed_by_arrow(conditions: &serde_json::Value) -> KilledByArrowPredicate {
+        match CriterionConditions::parse("minecraft:killed_by_arrow", &conditions.to_string()) {
+            CriterionConditions::KilledByArrow(pred) => pred,
+            other => panic!("expected killed_by_arrow, got {other:?}"),
+        }
+    }
+
+    fn victim(entity_type: &str) -> serde_json::Value {
+        json!({
+            "type": "minecraft:entity_properties",
+            "entity": "this",
+            "predicate": {"minecraft:entity_type": entity_type}
+        })
+    }
+
+    #[test]
+    fn killed_by_arrow_needs_a_victim_per_predicate() {
+        let two_birds = killed_by_arrow(&json!({
+            "fired_from_weapon": {"items": "minecraft:crossbow"},
+            "victims": [victim("minecraft:phantom"), victim("minecraft:phantom")]
+        }));
+        let crossbow = Some("minecraft:crossbow");
+        assert!(!two_birds.matches(&["minecraft:phantom"], crossbow));
+        assert!(two_birds.matches(&["minecraft:phantom", "minecraft:phantom"], crossbow));
+        assert!(!two_birds.matches(
+            &["minecraft:phantom", "minecraft:phantom"],
+            Some("minecraft:bow")
+        ));
+        assert!(!two_birds.matches(&["minecraft:phantom", "minecraft:phantom"], None));
+
+        let pillager = killed_by_arrow(&json!({
+            "fired_from_weapon": {"items": "minecraft:crossbow"},
+            "victims": [victim("minecraft:pillager")]
+        }));
+        assert!(pillager.matches(&["minecraft:zombie", "minecraft:pillager"], crossbow));
+        assert!(!pillager.matches(&["minecraft:zombie"], crossbow));
+    }
+
+    #[test]
+    fn killed_by_arrow_counts_unique_entity_types() {
+        let arbalistic = killed_by_arrow(&json!({
+            "fired_from_weapon": {"items": "minecraft:crossbow"},
+            "unique_entity_types": 5
+        }));
+        let crossbow = Some("minecraft:crossbow");
+        let five = [
+            "minecraft:zombie",
+            "minecraft:skeleton",
+            "minecraft:spider",
+            "minecraft:creeper",
+            "minecraft:husk",
+        ];
+        assert!(arbalistic.matches(&five, crossbow));
+        assert!(!arbalistic.matches(&five[..4], crossbow));
+        assert!(!arbalistic.matches(
+            &[
+                "minecraft:zombie",
+                "minecraft:zombie",
+                "minecraft:zombie",
+                "minecraft:husk",
+                "minecraft:husk"
+            ],
+            crossbow
+        ));
     }
 
     #[test]
