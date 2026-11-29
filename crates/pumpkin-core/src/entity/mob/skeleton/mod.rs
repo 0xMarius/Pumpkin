@@ -17,7 +17,7 @@ use crate::entity::{
         swim::SwimGoal, wander_around::WanderAroundGoal,
     },
     ai::target_match::TargetMatch,
-    mob::{Mob, MobEntity, equipment::RegionalDifficulty},
+    mob::{Mob, MobEntity, equipment::RegionalDifficulty, spawn::SpawnGroupData},
 };
 use crate::world::World;
 
@@ -90,6 +90,21 @@ impl SkeletonEntityBase {
         };
 
         mob_arc
+    }
+
+    /// Vanilla `AbstractSkeleton.finalizeSpawn`.
+    pub fn finalize_skeleton_spawn(
+        &self,
+        mob: &dyn Mob,
+        world: &Arc<World>,
+        group_data: Option<SpawnGroupData>,
+    ) -> Option<SpawnGroupData> {
+        let group_data = mob.default_finalize_spawn(world, group_data);
+        let difficulty =
+            RegionalDifficulty::at(world, self.mob_entity.living_entity.entity.pos.load());
+        mob.populate_default_equipment_slots(world, &difficulty);
+        mob.populate_default_equipment_enchantments(&difficulty);
+        group_data
     }
 }
 

@@ -15,7 +15,12 @@ use crate::entity::{
     Entity, EntityBase,
     custom_sound::CustomSound,
     item::ItemEntity,
-    mob::{Mob, MobEntity, equipment::RegionalDifficulty, skeleton::SkeletonEntityBase},
+    mob::{
+        Mob, MobEntity,
+        equipment::RegionalDifficulty,
+        skeleton::SkeletonEntityBase,
+        spawn::{EntitySpawnReason, SpawnGroupData},
+    },
     player::Player,
     shearable::{Shearable, shear_by_player, shearing_loot},
 };
@@ -125,6 +130,15 @@ impl Mob for BoggedSkeletonEntity {
             return shear_by_player(self, player, item_stack);
         }
         false
+    }
+
+    fn finalize_spawn(
+        &self,
+        world: &Arc<World>,
+        _reason: EntitySpawnReason,
+        group_data: Option<SpawnGroupData>,
+    ) -> Option<SpawnGroupData> {
+        self.entity.finalize_skeleton_spawn(self, world, group_data)
     }
 
     fn populate_default_equipment_slots(
