@@ -679,6 +679,7 @@ impl ArrowEntity {
                     shooter
                         .try_send_client_packet(&CGameEvent::new(GameEvent::ArrowHitPlayer, 0.0));
                 }
+                self.trigger_killed_by_arrow(living, pierce > 0);
             }
             self.play_entity_sound(
                 Sound::EntityArrowHit,
@@ -711,6 +712,42 @@ impl ArrowEntity {
                 entity.remove();
             }
         }
+    }
+
+    /// Vanilla `AbstractArrow.onHitEntity`: a piercing arrow reports everything it killed so far
+    /// on every hit, any other arrow only the target it killed.
+    fn trigger_killed_by_arrow(&self, living: &LivingEntity, piercing: bool) {
+        let killed = !living.is_alive();
+        let victims = if piercing {
+            let mut pierced_and_killed = self
+                .flight
+                .pierced_and_killed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if killed {
+                pierced_and_killed.push(living.entity.entity_type);
+            }
+            pierced_and_killed.clone()
+        } else if killed {
+            vec![living.entity.entity_type]
+        } else {
+            return;
+        };
+        let world = self.entity.world.load();
+        let Some(player) = self.owner.get_player(&world) else {
+            return;
+        };
+        player.trigger_advancement(
+            crate::entity::player::advancement::trigger::AdvancementTrigger::KilledByArrow {
+                victims: victims
+                    .iter()
+                    .map(|entity_type| format!("minecraft:{}", entity_type.resource_name))
+                    .collect(),
+                fired_from_weapon: self
+                    .get_weapon_item()
+                    .map(|weapon| weapon.item.registry_key.to_string()),
+            },
+        );
     }
 
     /// Effects for a target the arrow hurt: the tipped potion, or glowing from a spectral arrow.

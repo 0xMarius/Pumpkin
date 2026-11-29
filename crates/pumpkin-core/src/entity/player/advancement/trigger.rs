@@ -10,8 +10,11 @@ pub enum AdvancementTrigger {
         entity_type_resource: String,
     },
     SniperDuel,
-    TwoBirdsOneArrow,
-    Arbalistic,
+    /// Everything one arrow has killed so far, and the weapon that fired it.
+    KilledByArrow {
+        victims: Vec<String>,
+        fired_from_weapon: Option<String>,
+    },
     EnterDimension {
         dimension: String,
     },
@@ -360,8 +363,18 @@ impl Player {
                 });
             }
 
-            AdvancementTrigger::TwoBirdsOneArrow | AdvancementTrigger::Arbalistic => {
-                self.trigger_criterion_event("minecraft:killed_by_arrow", |_cond| true);
+            AdvancementTrigger::KilledByArrow {
+                victims,
+                fired_from_weapon,
+            } => {
+                let victims: Vec<&str> = victims.iter().map(String::as_str).collect();
+                self.trigger_criterion_event("minecraft:killed_by_arrow", |cond| match cond {
+                    CriterionConditions::KilledByArrow(pred) => {
+                        pred.matches(&victims, fired_from_weapon.as_deref())
+                    }
+                    CriterionConditions::Custom { .. } => true,
+                    _ => false,
+                });
             }
 
             AdvancementTrigger::EnterDimension { dimension } => {
